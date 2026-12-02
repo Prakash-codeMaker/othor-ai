@@ -49,11 +49,13 @@ jobs:
                 OTHOR_BASE_DOMAIN: localhost
                 OTHOR_PUBLIC_SCHEME: http
                 OTHOR_PUBLIC_PORT: "8000"
+            # The demo runs its night synchronously. These two development-only sidecars
+            # are optional here; both explicitly disable healthchecks, which makes
+            # docker compose up --wait reject the project on Compose v2.38.
             worker:
-              environment:
-                OTHOR_BASE_DOMAIN: localhost
-                OTHOR_PUBLIC_SCHEME: http
-                OTHOR_PUBLIC_PORT: "8000"
+              profiles: ["background"]
+            css:
+              profiles: ["watch"]
           YAML
           echo "COMPOSE_FILE=docker-compose.yml:docker-compose.remote.yml" >> "$GITHUB_ENV"
 
