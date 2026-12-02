@@ -54,6 +54,17 @@ jobs:
             git rev-parse HEAD
           } | tee "$GITHUB_WORKSPACE/environment.txt"
 
+      - name: Test the submitted make doctor pull request
+        working-directory: ${{ runner.temp }}/othor-ai
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 https://github.com/Prakash-codeMaker/othor-ai.git prakash/doctor-read-compose-dotenv
+          git show FETCH_HEAD:scripts/doctor.py > scripts/doctor.py
+          git show FETCH_HEAD:tests/unit/test_doctor.py > tests/unit/test_doctor.py
+          uv run pytest tests/unit/test_doctor.py -v
+          make lint type contracts spdx
+
       - name: Run make doctor with one deliberately occupied port
         working-directory: ${{ runner.temp }}/othor-ai
         shell: bash
