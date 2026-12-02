@@ -6,18 +6,37 @@ services:
       OTHOR_BASE_DOMAIN: localhost
       OTHOR_PUBLIC_SCHEME: http
       OTHOR_PUBLIC_PORT: "8000"
+
   worker:
     environment:
       OTHOR_BASE_DOMAIN: localhost
       OTHOR_PUBLIC_SCHEME: http
       OTHOR_PUBLIC_PORT: "8000"
-    # make demo executes its sample run synchronously through the app CLI;
-    # the separate background worker is not needed in this CI-only demo run.
-    profiles:
-      - ci-disabled
+    # The worker does not serve the web healthcheck used by the image. Re-enable
+    # healthchecks with a process-liveness probe so Compose up --wait can proceed.
+    healthcheck:
+      disable: false
+      test:
+        - CMD
+        - python
+        - -c
+        - "import pathlib,sys; sys.exit(0 if b'worker' in pathlib.Path('/proc/1/cmdline').read_bytes() else 1)"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
 
   css:
-    # The app image already contains its built CSS. The watch container is a
-    # development convenience and is not needed for the README demo in CI.
-    profiles:
-      - ci-disabled
+    # This service watches and rebuilds the mounted app stylesheet; it has no web port.
+    # A process check lets Compose up --wait wait for the watcher without a web probe.
+    healthcheck:
+      disable: false
+      test:
+        - CMD
+        - python
+        - -c
+        - "import pathlib,sys; sys.exit(0 if b'build_css.py' in pathlib.Path('/proc/1/cmdline').read_bytes() else 1)"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
