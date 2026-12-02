@@ -1,0 +1,30 @@
+name: doctor-dotenv-validation
+
+on:
+  push:
+    branches:
+      - prakash/doctor-dotenv-validation
+
+permissions:
+  contents: read
+
+jobs:
+  doctor-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out fork branch
+        uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install focused validation tools
+        run: python -m pip install pytest==9.2.0 ruff==0.17.3 mypy==2.4.1
+      - name: Run the complete doctor unit test file
+        run: python -m pytest tests/unit/test_doctor.py -q
+      - name: Lint changed Python files
+        run: ruff check scripts/doctor.py tests/unit/test_doctor.py
+      - name: Check formatting
+        run: ruff format --check scripts/doctor.py tests/unit/test_doctor.py
+      - name: Type-check doctor
+        run: mypy scripts/doctor.py
