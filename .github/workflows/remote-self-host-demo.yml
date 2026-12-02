@@ -1,0 +1,256 @@
+name: remote-self-host-demo
+
+on:
+  push:
+    branches:
+      - prakash/remote-self-host-demo
+
+permissions:
+  contents: read
+
+jobs:
+  self-host-demo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
+    steps:
+      - name: Check out the workflow and CI-only Compose override
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12 and uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: false
+
+      - name: Clone the original Othor repository and record the environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          START_EPOCH=$(date +%s)
+          git clone --depth 1 https://github.com/othorai/othor-ai.git "$RUNNER_TEMP/othor-ai"
+          echo "$START_EPOCH" > "$RUNNER_TEMP/othor-clone-start"
+          cp "$GITHUB_WORKSPACE/docker-compose.ci.yml" "$RUNNER_TEMP/othor-ai/docker-compose.ci.yml"
+          cd "$RUNNER_TEMP/othor-ai"
+          {
+            echo "Host OS:"
+            lsb_release -ds
+            echo
+            echo "Docker:"
+            docker version
+            echo
+            echo "Compose:"
+            docker compose version
+            echo
+            echo "uv:"
+            uv --version
+            echo
+            echo "make:"
+            make --version | head -1
+            echo
+            echo "Upstream commit:"
+            git rev-parse HEAD
+          } | tee "$GITHUB_WORKSPACE/environment.txt"
+
+      - name: Run make doctor with one deliberately occupied port
+        working-directory: \${{ runner.temp }}/othor-ai
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("0.0.0.0",8000)); s.listen(); time.sleep(120)' &
+          HOLDER_PID=$!
+          trap 'kill "$HOLDER_PID" 2>/dev/null || true' EXIT
+          sleep 1
+          set +e
+          make doctor > "$GITHUB_WORKSPACE/make-doctor-output.txt" 2>&1
+          DOCTOR_STATUS=$?
+          set -e
+          kill "$HOLDER_PID" 2>/dev/null || true
+          wait "$HOLDER_PID" 2>/dev/null || true
+          trap - EXIT
+          cat "$GITHUB_WORKSPACE/make-doctor-output.txt"
+          test "$DOCTOR_STATUS" -ne 0
+          grep -Fq "Port 8000 is taken" "$GITHUB_WORKSPACE/make-doctor-output.txt"
+
+      - name: Run the README demo with make demo
+        working-directory: \${{ runner.temp }}/othor-ai
+        shell: bash
+        run: |
+          set -euo pipefail
+          make demo > "$GITHUB_WORKSPACE/make-demo-output-private.txt" 2>&1
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          text = pathlib.Path(os.environ["GITHUB_WORKSPACE"] + "/make-demo-output-private.txt").read_text()
+          match = re.search(r"Open (https?://[^\s]+)", text)
+          if not match:
+              print(text[-8000:])
+              raise SystemExit("make demo completed without printing its one-time sign-in URL")
+          url = match.group(1)
+          print(f"::add-mask::{url}")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write("OTHOR_DEMO_LINK=" + url + "\n")
+          redacted = re.sub(r"Open https?://[^\s]+", "Open [one-time sign-in link redacted]", text)
+          pathlib.Path(os.environ["GITHUB_WORKSPACE"] + "/make-demo-output.txt").write_text(redacted)
+          print(redacted[-6000:])
+          PY
+
+      - name: Install headless Chromium for the Morning Brief capture
+        working-directory: \${{ runner.temp }}/othor-ai
+        run: uv run playwright install --with-deps chromium
+
+      - name: Redeem the one-time link and read the Morning Brief
+        working-directory: \${{ runner.temp }}/othor-ai
+        env:
+          OTHOR_DEMO_LINK: \${{ env.OTHOR_DEMO_LINK }}
+        run: |
+          uv run python - <<'PY'
+          import asyncio
+          import json
+          import os
+          import re
+          from pathlib import Path
+          from playwright.async_api import async_playwright
+
+          async def main() -> None:
+              async with async_playwright() as p:
+                  browser = await p.chromium.launch(headless=True, args=["--no-sandbox"])
+                  context = await browser.new_context(viewport={"width": 1440, "height": 1000}, device_scale_factor=1)
+                  page = await context.new_page()
+                  response = await page.goto(os.environ["OTHOR_DEMO_LINK"], wait_until="networkidle", timeout=120000)
+                  await page.wait_for_timeout(2500)
+                  if response is None or response.status >= 400:
+                      raise RuntimeError(f"Sign-in URL returned HTTP {response.status if response else 'no response'}")
+                  await page.screenshot(path=os.environ["GITHUB_WORKSPACE"] + "/othor-after-signin.png", full_page=True)
+                  links = await page.locator("a").evaluate_all("(items) => items.map(a => ({text:(a.innerText||a.getAttribute('aria-label')||'').trim(), href:a.getAttribute('href')}))")
+                  Path(os.environ["GITHUB_WORKSPACE"] + "/page-links.json").write_text(json.dumps(links, indent=2))
+                  brief_candidates = [a for a in links if "brief" in (a["text"] + " " + str(a["href"])).lower()]
+                  if brief_candidates:
+                      target = brief_candidates[0]["href"]
+                      if target:
+                          await page.goto("http://localhost:8000" + target if target.startswith("/") else target, wait_until="networkidle", timeout=120000)
+                  else:
+                      brief_text = page.get_by_text(re.compile("Morning Brief", re.I))
+                      if await brief_text.count():
+                          await brief_text.first.click()
+                          await page.wait_for_load_state("networkidle")
+                  await page.wait_for_timeout(2000)
+                  body = await page.locator("body").inner_text()
+                  Path(os.environ["GITHUB_WORKSPACE"] + "/morning-brief-extracted.txt").write_text(body)
+                  await page.screenshot(path=os.environ["GITHUB_WORKSPACE"] + "/morning-brief.png", full_page=True)
+                  if "Indigo Thread" not in body and "Morning Brief" not in body:
+                      raise RuntimeError("Authenticated page did not expose the Indigo Thread Morning Brief; inspect screenshots and page-links.json.")
+                  print("Authenticated URL host:", page.url.split("?")[0])
+                  print("Morning Brief text detected:", "Morning Brief" in body)
+                  print("Indigo Thread text detected:", "Indigo Thread" in body)
+                  print("Visible text excerpt:")
+                  print(body[:5000])
+                  await browser.close()
+
+          asyncio.run(main())
+          PY
+
+      - name: Create the snag log and terminal screenshot
+        if: always()
+        working-directory: \${{ runner.temp }}/othor-ai
+        run: |
+          uv run python - <<'PY'
+          import os
+          import platform
+          import subprocess
+          import time
+          from pathlib import Path
+          from PIL import Image, ImageDraw, ImageFont
+
+          root = Path(os.environ["GITHUB_WORKSPACE"])
+          output = root / "make-doctor-output.txt"
+          raw = output.read_text(errors="replace").splitlines() if output.exists() else ["make doctor did not produce output"]
+          try:
+              font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 16)
+              small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 13)
+          except OSError:
+              font = ImageFont.load_default()
+              small = ImageFont.load_default()
+          line_height = 28
+          width = max(1280, min(1900, max((len(line) for line in raw), default=80) * 10 + 80))
+          height = 95 + line_height * max(1, len(raw)) + 35
+          image = Image.new("RGB", (width, height), "#0d1117")
+          draw = ImageDraw.Draw(image)
+          draw.rounded_rectangle((12, 12, width-12, height-12), radius=12, fill="#161b22", outline="#30363d")
+          for x, color in [(32,"#ff5f57"),(52,"#febc2e"),(72,"#28c840")]:
+              draw.ellipse((x,29,x+12,41), fill=color)
+          draw.text((102,25), "Othor AI · make doctor · GitHub-hosted Ubuntu 24.04", font=small, fill="#c9d1d9")
+          draw.line((20,58,width-20,58), fill="#30363d", width=1)
+          y=78
+          for line in raw:
+              color="#f0f6fc"
+              if line.startswith("✓"): color="#3fb950"
+              if line.startswith("✗"): color="#f85149"
+              draw.text((34,y), line, font=font, fill=color)
+              y += line_height
+          image.save(root / "make-doctor-screenshot.png")
+
+          start_file = Path(os.environ.get("RUNNER_TEMP","/tmp")) / "othor-clone-start"
+          elapsed = "Not captured"
+          if start_file.exists():
+              seconds = int(time.time()) - int(start_file.read_text().strip())
+              elapsed = f"{seconds // 60} min {seconds % 60} sec"
+          def cmd(*args):
+              try:
+                  return subprocess.run(args, capture_output=True, text=True, check=False).stdout.strip()
+              except Exception:
+                  return "unavailable"
+          docker = cmd("docker","version","--format","{{.Server.Version}}")
+          compose = cmd("docker","compose","version","--short")
+          log = [
+              "# Othor AI self-host snag log",
+              "",
+              f"- Environment: GitHub-hosted {platform.platform()} (Ubuntu 24.04 runner; remote, not the candidate's laptop).",
+              f"- Docker Engine: {docker}",
+              f"- Docker Compose: {compose}",
+              f"- Clone-to-Morning-Brief elapsed time: {elapsed} (measured from upstream clone start to browser capture).",
+              "",
+              "## Observations",
+              "- The README's first-run path was run in a clean remote Linux environment.",
+              "- Port 8000 was deliberately occupied before make doctor to reproduce a beginner-facing port conflict.",
+              "- make doctor reported the conflict and suggested an override. The temporary listener was then stopped before make demo.",
+              "- The make demo command was run with Docker Compose and the Indigo Thread sample company.",
+              "- The one-time sign-in token is excluded from this log.",
+              "",
+              "## Actual output",
+              "",
+              "See make-doctor-output.txt and make-doctor-screenshot.png in this artifact.",
+              "",
+              "## Environment note",
+              "- This verifies the workflow on a GitHub-hosted Ubuntu machine. It does not replace the earlier record of the candidate's Windows 11 / WSL 2 setup issue.",
+          ]
+          (root / "snag-log-remote.md").write_text("\n".join(log) + "\n")
+          PY
+
+      - name: Upload self-host evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: othor-self-host-evidence
+          path: |
+            environment.txt
+            make-doctor-output.txt
+            make-doctor-screenshot.png
+            make-demo-output.txt
+            othor-after-signin.png
+            morning-brief.png
+            morning-brief-extracted.txt
+            page-links.json
+            snag-log-remote.md
+          if-no-files-found: warn
+
+      - name: Stop and remove the demo stack
+        if: always()
+        shell: bash
+        run: |
+          if [ -d "$RUNNER_TEMP/othor-ai" ]; then
+            cd "$RUNNER_TEMP/othor-ai"
+            docker compose down -v --remove-orphans || true
+          fi

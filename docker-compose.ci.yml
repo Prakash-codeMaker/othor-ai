@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# CI-only URL override: make the one-time demo link point at the runner's localhost.
+services:
+  app:
+    environment:
+      OTHOR_BASE_DOMAIN: localhost
+      OTHOR_PUBLIC_SCHEME: http
+      OTHOR_PUBLIC_PORT: "8000"
+  worker:
+    environment:
+      OTHOR_BASE_DOMAIN: localhost
+      OTHOR_PUBLIC_SCHEME: http
+      OTHOR_PUBLIC_PORT: "8000"
