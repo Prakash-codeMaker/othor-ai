@@ -74,7 +74,7 @@ jobs:
           grep -Fq "Port 8000 is taken" "$GITHUB_WORKSPACE/make-doctor-output.txt"
 
       - name: Run the README demo with make demo and retain diagnostics
-        working-directory: \${{ runner.temp }}/othor-ai
+        working-directory: ${{ runner.temp }}/othor-ai
         shell: bash
         run: |
           set -uo pipefail
@@ -168,7 +168,7 @@ jobs:
 
       - name: Create the snag log and terminal screenshot
         if: always()
-        working-directory: \${{ runner.temp }}/othor-ai
+        working-directory: ${{ runner.temp }}/othor-ai
         run: |
           uv run python - <<'PY'
           import os
