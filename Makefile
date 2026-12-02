@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-.PHONY: dev demo doctor down seed migrate test test-parallel test-fast runtime-imports css-check lint fmt type contracts spdx licences css css-watch ci
+.PHONY: dev demo doctor down seed migrate test test-parallel test-fast runtime-imports css-check lint fmt type contracts spdx licences css css-watch ci sample-dir
 
 UV ?= uv
 
-dev:  ## app + metadata Postgres + sample MySQL/Postgres + Mailpit
+# docker-compose.yml bind-mounts ./data/sample into the app. Create the host
+# directory as the current user before Compose can create it as root.
+sample-dir:
+	@mkdir -p data/sample
+
+dev: sample-dir  ## app + metadata Postgres + sample MySQL/Postgres + Mailpit
 	@test -f .env || cp .env.example .env
 	docker compose up -d --build --wait
-	@echo "app http://localhost:$${OTHOR_APP_PORT:-8000}/healthz · mail http://localhost:$${OTHOR_MAILPIT_PORT:-8026}"
+	@echo "app http://localhost:${OTHOR_APP_PORT:-8000}/healthz · mail http://localhost:${OTHOR_MAILPIT_PORT:-8026}"
 
 CURRENCY ?= USD
 
@@ -23,7 +28,7 @@ down:
 
 SCALE ?= default
 
-seed:  ## generate Indigo Thread into erp_db, sales_dw and the Sheets fixtures (SCALE=large for perf)
+seed: sample-dir  ## generate Indigo Thread into erp_db, sales_dw and the Sheets fixtures (SCALE=large for perf)
 	$(UV) run othor seed --scale $(SCALE)
 
 migrate:
