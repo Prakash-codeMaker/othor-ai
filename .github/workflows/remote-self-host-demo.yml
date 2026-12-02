@@ -126,7 +126,7 @@ jobs:
           import re
 
           log = Path("make-demo.log").read_text(encoding="utf-8", errors="replace")
-          match = re.search(r"Open (https?://[^\\s]+/auth/demo\\?t=[^\\s]+)", log)
+          match = re.search(r"Open (https?://[^\s]+/auth/demo\?t=[^\s]+)", log)
           if not match:
               raise SystemExit("Could not find the one-time demo sign-in URL in make-demo.log")
           sign_in_url = match.group(1).rstrip(").,")
@@ -174,26 +174,26 @@ jobs:
                   if tag in ("script", "style", "svg"):
                       self.hidden += 1
                   if tag in ("p", "h1", "h2", "h3", "h4", "li", "section", "article", "div", "br"):
-                      self.parts.append("\\n")
+                      self.parts.append("\n")
               def handle_endtag(self, tag):
                   if tag in ("script", "style", "svg") and self.hidden:
                       self.hidden -= 1
                   if tag in ("p", "h1", "h2", "h3", "h4", "li", "section", "article", "div"):
-                      self.parts.append("\\n")
+                      self.parts.append("\n")
               def handle_data(self, data):
                   if not self.hidden and data.strip():
                       self.parts.append(data.strip())
 
           parser = Text()
           parser.feed(brief_html)
-          brief_text = "\\n".join(x for x in parser.parts if x.strip())
+          brief_text = "\n".join(x for x in parser.parts if x.strip())
           Path("morning-brief.txt").write_text(brief_text, encoding="utf-8")
           Path("morning-brief-metadata.txt").write_text(
-              f"sign_in_redeemed_utc={signed_in_at}\\n"
-              f"listing_http_status={listing_status}\\n"
-              f"detail_http_status={brief_status}\\n"
-              f"brief_path={links.href}\\n"
-              f"brief_url={brief_page_url}\\n",
+              f"sign_in_redeemed_utc={signed_in_at}\n"
+              f"listing_http_status={listing_status}\n"
+              f"detail_http_status={brief_status}\n"
+              f"brief_path={links.href}\n"
+              f"brief_url={brief_page_url}\n",
               encoding="utf-8",
           )
           if brief_status != 200 or not brief_text.strip() or "Morning Brief" not in brief_text:
