@@ -9,8 +9,9 @@ permissions:
   contents: read
 
 jobs:
-  doctor-tests:
+  doctor-validation:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - name: Check out fork branch
         uses: actions/checkout@v4
@@ -21,11 +22,58 @@ jobs:
           enable-cache: true
       - name: Install the project and dev dependencies
         run: uv sync --frozen
-      - name: Run the complete doctor unit test file without databases
-        run: OTHOR_TEST_SKIP_DB=1 uv run pytest tests/unit/test_doctor.py -q
-      - name: Lint changed Python files
-        run: uv run ruff check scripts/doctor.py tests/unit/test_doctor.py
-      - name: Check formatting
-        run: uv run ruff format --check scripts/doctor.py tests/unit/test_doctor.py
-      - name: Type-check doctor
-        run: uv run mypy scripts/doctor.py
+      - name: Run the complete no-container test suite
+        run: make test-fast
+      - name: Run repository lint, type, import-contract and SPDX checks
+        run: make lint type contracts spdx
+      - name: Capture make doctor with a deliberate invalid port
+        run: |
+          set +e
+          OTHOR_APP_PORT=not-a-port make doctor > make-doctor-output.txt 2>&1
+          status=$?
+          set -e
+          cat make-doctor-output.txt
+          test "$status" -ne 0
+          grep -q '✗' make-doctor-output.txt
+      - name: Render the captured doctor output as a terminal screenshot
+        run: |
+          uv run python - <<'PY'
+          from pathlib import Path
+          from PIL import Image, ImageDraw, ImageFont
+
+          source = Path("make-doctor-output.txt").read_text(encoding="utf-8").splitlines()
+          font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+          font = ImageFont.truetype(font_path, 16)
+          small = ImageFont.truetype(font_path, 13)
+          width = 1280
+          margin_x = 34
+          margin_y = 30
+          line_height = 28
+          height = 94 + margin_y + line_height * max(1, len(source)) + 34
+          image = Image.new("RGB", (width, height), "#0d1117")
+          draw = ImageDraw.Draw(image)
+          draw.rounded_rectangle((12, 12, width - 12, height - 12), radius=12, fill="#161b22", outline="#30363d")
+          draw.ellipse((30, 29, 42, 41), fill="#ff5f57")
+          draw.ellipse((50, 29, 62, 41), fill="#febc2e")
+          draw.ellipse((70, 29, 82, 41), fill="#28c840")
+          draw.text((102, 25), "Othor AI · make doctor · Ubuntu 24.04 CI capture", font=small, fill="#c9d1d9")
+          draw.line((20, 58, width - 20, 58), fill="#30363d", width=1)
+          y = 78
+          for line in source:
+              color = "#f0f6fc"
+              if line.startswith("✓"):
+                  color = "#3fb950"
+              elif line.startswith("✗"):
+                  color = "#f85149"
+              draw.text((margin_x, y), line, font=font, fill=color)
+              y += line_height
+          image.save("make-doctor-screenshot.png")
+          PY
+      - name: Upload doctor screenshot and raw output
+        uses: actions/upload-artifact@v4
+        with:
+          name: make-doctor-screenshot
+          path: |
+            make-doctor-screenshot.png
+            make-doctor-output.txt
+          if-no-files-found: error
