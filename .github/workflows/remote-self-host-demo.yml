@@ -31,6 +31,7 @@ jobs:
           START_EPOCH=$(date +%s)
           git clone --depth 1 https://github.com/othorai/othor-ai.git "$RUNNER_TEMP/othor-ai"
           echo "$START_EPOCH" > "$RUNNER_TEMP/othor-clone-start"
+          cp "$GITHUB_WORKSPACE/Makefile" "$RUNNER_TEMP/othor-ai/Makefile"
           cp "$GITHUB_WORKSPACE/docker-compose.ci.yml" "$RUNNER_TEMP/othor-ai/docker-compose.ci.yml"
           cd "$RUNNER_TEMP/othor-ai"
           {
@@ -78,12 +79,9 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          # docker-compose.yml bind-mounts ./data/sample read-only into the app;
-          # make seed writes the Sheets fixtures on the host, so pre-create the
-          # ignored host directory as the runner user before Docker can create it.
-          mkdir -p data/sample
-          test -w data/sample
-          stat -c "Host sample fixture directory: %U:%G %a %n" data/sample | tee "$GITHUB_WORKSPACE/sample-dir-permissions.txt"
+          # Begin with no generated fixture directory: the Makefile must create it
+          # as the invoking user before Compose can create a root-owned bind mount.
+          test ! -e data/sample
           set +e
           make demo > "$GITHUB_WORKSPACE/make-demo-output-private.txt" 2>&1
           DEMO_STATUS=$?
@@ -114,6 +112,9 @@ jobs:
             tail -n 160 "$GITHUB_WORKSPACE/docker-compose-logs.txt"
             exit "$DEMO_STATUS"
           fi
+          test -d data/sample
+          test "$(stat -c '%u' data/sample)" = "$(id -u)"
+          stat -c "Host sample fixture directory: %U:%G %a %n" data/sample | tee "$GITHUB_WORKSPACE/sample-dir-permissions.txt"
           echo "make demo completed. Redacted output:"
           tail -n 80 "$GITHUB_WORKSPACE/make-demo-output.txt"
 
@@ -146,7 +147,7 @@ jobs:
                   await page.screenshot(path=os.environ["GITHUB_WORKSPACE"] + "/othor-after-signin.png", full_page=True)
                   links = await page.locator("a").evaluate_all("(items) => items.map(a => ({text:(a.innerText||a.getAttribute('aria-label')||'').trim(), href:a.getAttribute('href')}))")
                   Path(os.environ["GITHUB_WORKSPACE"] + "/page-links.json").write_text(json.dumps(links, indent=2))
-                  brief_candidates = [a for a in links if "brief" in (a["text"] + " " + str(a["href"])).lower()]
+                  brief_candidates = [a for a in links if a["href"] and a["text"].strip().lower().startswith("open brief")]
                   if brief_candidates:
                       target = brief_candidates[0]["href"]
                       if target:
@@ -160,6 +161,8 @@ jobs:
                   body = await page.locator("body").inner_text()
                   Path(os.environ["GITHUB_WORKSPACE"] + "/morning-brief-extracted.txt").write_text(body)
                   await page.screenshot(path=os.environ["GITHUB_WORKSPACE"] + "/morning-brief.png", full_page=True)
+                  if "/brief/" not in page.url:
+                      raise RuntimeError(f"Expected the Morning Brief detail route, got {page.url}")
                   if "Indigo Thread" not in body and "Morning Brief" not in body:
                       raise RuntimeError("Authenticated page did not expose the Indigo Thread Morning Brief; inspect screenshots and page-links.json.")
                   print("Authenticated URL host:", page.url.split("?")[0])
