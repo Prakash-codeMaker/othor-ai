@@ -60,6 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --depth=1 https://github.com/Prakash-codeMaker/othor-ai.git prakash/doctor-read-compose-dotenv
+          echo "Validating PR head: $(git rev-parse FETCH_HEAD)"
           git show FETCH_HEAD:scripts/doctor.py > scripts/doctor.py
           git show FETCH_HEAD:tests/unit/test_doctor.py > tests/unit/test_doctor.py
           uv run pytest tests/unit/test_doctor.py -v
