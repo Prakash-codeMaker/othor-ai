@@ -11,7 +11,7 @@ Python dependencies, database images, or the repository on your local computer.
 
    ```bash
    make doctor
-   make demo CURRENCY=INR
+   make demo
    ```
 
 4. Open the forwarded port 8000 link. The demo prints a one-time sign-in URL using the
