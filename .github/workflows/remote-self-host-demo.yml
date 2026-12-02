@@ -73,29 +73,43 @@ jobs:
           test "$DOCTOR_STATUS" -ne 0
           grep -Fq "Port 8000 is taken" "$GITHUB_WORKSPACE/make-doctor-output.txt"
 
-      - name: Run the README demo with make demo
-        working-directory: ${{ runner.temp }}/othor-ai
+      - name: Run the README demo with make demo and retain diagnostics
+        working-directory: \${{ runner.temp }}/othor-ai
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          set +e
           make demo > "$GITHUB_WORKSPACE/make-demo-output-private.txt" 2>&1
+          DEMO_STATUS=$?
+          set -e
           python3 - <<'PY'
           import os
           import pathlib
           import re
-          text = pathlib.Path(os.environ["GITHUB_WORKSPACE"] + "/make-demo-output-private.txt").read_text()
+          source = pathlib.Path(os.environ["GITHUB_WORKSPACE"] + "/make-demo-output-private.txt")
+          text = source.read_text(errors="replace") if source.exists() else "make demo produced no output"
           match = re.search(r"Open (https?://[^\s]+)", text)
-          if not match:
-              print(text[-8000:])
-              raise SystemExit("make demo completed without printing its one-time sign-in URL")
-          url = match.group(1)
-          print(f"::add-mask::{url}")
-          with open(os.environ["GITHUB_ENV"], "a") as env:
-              env.write("OTHOR_DEMO_LINK=" + url + "\n")
+          if match:
+              url = match.group(1)
+              print(f"::add-mask::{url}")
+              with open(os.environ["GITHUB_ENV"], "a") as env:
+                  env.write("OTHOR_DEMO_LINK=" + url + "\n")
           redacted = re.sub(r"Open https?://[^\s]+", "Open [one-time sign-in link redacted]", text)
           pathlib.Path(os.environ["GITHUB_WORKSPACE"] + "/make-demo-output.txt").write_text(redacted)
-          print(redacted[-6000:])
           PY
+          docker compose ps -a > "$GITHUB_WORKSPACE/docker-compose-ps.txt" 2>&1 || true
+          docker compose logs --no-color --tail=250 > "$GITHUB_WORKSPACE/docker-compose-logs.txt" 2>&1 || true
+          if [ "$DEMO_STATUS" -ne 0 ]; then
+            echo "make demo failed with exit code $DEMO_STATUS. Last output:"
+            tail -n 120 "$GITHUB_WORKSPACE/make-demo-output.txt"
+            echo "Compose service status:"
+            cat "$GITHUB_WORKSPACE/docker-compose-ps.txt"
+            echo "Compose logs:"
+            tail -n 160 "$GITHUB_WORKSPACE/docker-compose-logs.txt"
+            exit "$DEMO_STATUS"
+          fi
+          echo "make demo completed. Redacted output:"
+          tail -n 80 "$GITHUB_WORKSPACE/make-demo-output.txt"
 
       - name: Install headless Chromium for the Morning Brief capture
         working-directory: ${{ runner.temp }}/othor-ai
@@ -154,7 +168,7 @@ jobs:
 
       - name: Create the snag log and terminal screenshot
         if: always()
-        working-directory: ${{ runner.temp }}/othor-ai
+        working-directory: \${{ runner.temp }}/othor-ai
         run: |
           uv run python - <<'PY'
           import os
@@ -165,8 +179,8 @@ jobs:
           from PIL import Image, ImageDraw, ImageFont
 
           root = Path(os.environ["GITHUB_WORKSPACE"])
-          output = root / "make-doctor-output.txt"
-          raw = output.read_text(errors="replace").splitlines() if output.exists() else ["make doctor did not produce output"]
+          doctor_output = root / "make-doctor-output.txt"
+          raw = doctor_output.read_text(errors="replace").splitlines() if doctor_output.exists() else ["make doctor did not produce output"]
           try:
               font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 16)
               small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 13)
@@ -193,10 +207,11 @@ jobs:
           image.save(root / "make-doctor-screenshot.png")
 
           start_file = Path(os.environ.get("RUNNER_TEMP","/tmp")) / "othor-clone-start"
-          elapsed = "Not captured"
+          brief_reached = (root / "morning-brief.png").exists() and (root / "morning-brief-extracted.txt").exists()
+          elapsed = "Not reached"
           if start_file.exists():
               seconds = int(time.time()) - int(start_file.read_text().strip())
-              elapsed = f"{seconds // 60} min {seconds % 60} sec"
+              elapsed = f"{seconds // 60} min {seconds % 60} sec" if brief_reached else f"Not reached; workflow stopped after {seconds // 60} min {seconds % 60} sec"
           def cmd(*args):
               try:
                   return subprocess.run(args, capture_output=True, text=True, check=False).stdout.strip()
@@ -204,27 +219,29 @@ jobs:
                   return "unavailable"
           docker = cmd("docker","version","--format","{{.Server.Version}}")
           compose = cmd("docker","compose","version","--short")
+          demo_output = root / "make-demo-output.txt"
+          demo_excerpt = demo_output.read_text(errors="replace")[-2500:] if demo_output.exists() else "make demo output was not captured"
           log = [
               "# Othor AI self-host snag log",
               "",
               f"- Environment: GitHub-hosted {platform.platform()} (Ubuntu 24.04 runner; remote, not the candidate's laptop).",
               f"- Docker Engine: {docker}",
               f"- Docker Compose: {compose}",
-              f"- Clone-to-Morning-Brief elapsed time: {elapsed} (measured from upstream clone start to browser capture).",
+              f"- Clone-to-Morning-Brief elapsed time: {elapsed}.",
               "",
               "## Observations",
-              "- The README's first-run path was run in a clean remote Linux environment.",
+              "- The upstream repository was cloned in a clean remote Linux environment.",
               "- Port 8000 was deliberately occupied before make doctor to reproduce a beginner-facing port conflict.",
-              "- make doctor reported the conflict and suggested an override. The temporary listener was then stopped before make demo.",
-              "- The make demo command was run with Docker Compose and the Indigo Thread sample company.",
-              "- The one-time sign-in token is excluded from this log.",
+              "- make doctor correctly reported the conflict and suggested OTHOR_APP_PORT=8080 make demo. The temporary listener was stopped afterwards.",
+              "- make demo was attempted. A Morning Brief is marked complete only when its authenticated browser screenshot and extracted page text exist.",
               "",
-              "## Actual output",
+              "## make demo output",
               "",
-              "See make-doctor-output.txt and make-doctor-screenshot.png in this artifact.",
+              demo_excerpt,
               "",
               "## Environment note",
-              "- This verifies the workflow on a GitHub-hosted Ubuntu machine. It does not replace the earlier record of the candidate's Windows 11 / WSL 2 setup issue.",
+              "- This is remote GitHub-hosted Ubuntu evidence. It supplements, but does not replace, the earlier Windows 11 / WSL 2 snag log.",
+              "- The one-time sign-in token is redacted and must not be included in the submitted snag log.",
           ]
           (root / "snag-log-remote.md").write_text("\n".join(log) + "\n")
           PY
@@ -239,6 +256,9 @@ jobs:
             make-doctor-output.txt
             make-doctor-screenshot.png
             make-demo-output.txt
+            docker-compose-ps.txt
+            docker-compose-logs.txt
+            snag-log-remote.md
             othor-after-signin.png
             morning-brief.png
             morning-brief-extracted.txt
