@@ -78,6 +78,12 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          # docker-compose.yml bind-mounts ./data/sample read-only into the app;
+          # make seed writes the Sheets fixtures on the host, so pre-create the
+          # ignored host directory as the runner user before Docker can create it.
+          mkdir -p data/sample
+          test -w data/sample
+          stat -c "Host sample fixture directory: %U:%G %a %n" data/sample | tee "$GITHUB_WORKSPACE/sample-dir-permissions.txt"
           set +e
           make demo > "$GITHUB_WORKSPACE/make-demo-output-private.txt" 2>&1
           DEMO_STATUS=$?
@@ -233,6 +239,7 @@ jobs:
               "- The upstream repository was cloned in a clean remote Linux environment.",
               "- Port 8000 was deliberately occupied before make doctor to reproduce a beginner-facing port conflict.",
               "- make doctor correctly reported the conflict and suggested OTHOR_APP_PORT=8080 make demo. The temporary listener was stopped afterwards.",
+              "- Before make demo, the ignored host data/sample directory was created as the runner user. On a clean runner, Docker otherwise creates this bind-mount source as root; the host-side make seed then cannot write Sheets fixtures.",
               "- make demo was attempted. A Morning Brief is marked complete only when its authenticated browser screenshot and extracted page text exist.",
               "",
               "## make demo output",
@@ -258,6 +265,7 @@ jobs:
             make-demo-output.txt
             docker-compose-ps.txt
             docker-compose-logs.txt
+            sample-dir-permissions.txt
             snag-log-remote.md
             othor-after-signin.png
             morning-brief.png
