@@ -58,6 +58,12 @@ jobs:
               profiles: ["watch"]
           YAML
           echo "COMPOSE_FILE=docker-compose.yml:docker-compose.remote.yml" >> "$GITHUB_ENV"
+          # Compose bind-mounts this path read-only into the app. Create it as the
+          # runner user before Compose can create a root-owned host directory for it.
+          sudo mkdir -p data/sample
+          sudo chown -R "$(id -u):$(id -g)" data/sample
+          touch data/sample/.runner-write-check
+          rm data/sample/.runner-write-check
 
       - name: Capture make doctor with one deliberate failure
         shell: bash
