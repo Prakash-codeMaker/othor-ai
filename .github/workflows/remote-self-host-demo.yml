@@ -216,8 +216,10 @@ jobs:
             make-doctor-screenshot.png
             demo-session.txt
             make-demo.log
+            morning-brief-list.html
             morning-brief.html
             morning-brief.txt
+            morning-brief-metadata.txt
           if-no-files-found: warn
           retention-days: 7
 
